@@ -1,0 +1,75 @@
+Title: I built AI tool to review my PL/SQL code on OCI
+
+---
+
+couple of weeks ago i have a freelance project and i want to make sure my PL/SQL code is good before i deliver it to the client .. so i started to think how i can do this
+
+the first thing everyone do is paste the code in chatgpt to review it .. i did this but i notice two big problems
+
+first, the LLM only see the code, it don't know the business rules .. if the client say "only update salary for employees joining before 15th" and my code miss this, the LLM will not tell me because it don't know the rule
+
+second, the LLM miss dangerous database issues .. things like WHEN OTHERS THEN NULL which swallow all errors silently, or COMMIT inside a loop .. LLMs are probabilistic, sometimes they catch it sometimes they don't, and in production "sometimes" is not acceptable
+
+and if you think "okay just paste the business rules to chatgpt" .. this is a bad idea because you are giving your company logic and table names to public api which is a security risk, and the LLM will focus on the logic and miss the technical database mistakes even more
+
+so i decide to build something better
+
+---
+
+what i build and the features
+
+i call it AI PL/SQL Code Reviewer .. it is a Streamlit app connected to Oracle Cloud Generative AI service (OCI) using Cohere Command-A model .. i choose OCI so the business logic and table names stay private inside my own cloud tenancy
+
+here is the main features that make it different from just using chatgpt:
+
+1. Static Analyzer (100% catch rate)
+before the AI even see the code, i build a static analyzer in Python using regex to scan the code .. it catch the bad patterns every time for sure, not 80% or 90%
+
+the rules catch things like:
+ - COMMIT inside procedure body (leaves data inconsistent if it fails middle way)
+ - WHEN OTHERS THEN NULL (swallow exceptions)
+ - dynamic SQL string concatenation (SQL injection)
+ - DML inside FOR loop (kills performance, need BULK COLLECT)
+ - hardcoded passwords
+
+[SCREENSHOT 1 - static analysis results showing severity cards and line numbers]
+
+2. AI Deep Review with Business Context
+after static scan, you write in a text box what the code suppose to do in plain english .. then i send to the OCI model the code, the static issues, and this business context together
+
+```python
+from langchain_community.chat_models import ChatOCIGenAI
+llm = ChatOCIGenAI(
+    model_id="cohere.command-a-03-2025",
+    service_endpoint=os.getenv("OCI_SERVICE_ENDPOINT"),
+    compartment_id=os.getenv("OCI_COMPARTMENT_ID"),
+    auth_type="API_KEY",
+    auth_profile="DEFAULT",
+    model_kwargs={"temperature": 0.1, "max_tokens": 4000},
+    provider="cohere"
+)
+```
+when the model have the business context it start to catch real logic problems .. like "this procedure update all employees but there is no check for unpaid leave status" .. any LLM without context will never find this
+
+[SCREENSHOT 2 - the AI review output showing structured report]
+
+3. The Diff View
+when you get a full refactored code you spend a lot of time comparing it with original to see what changed .. so i add Python difflib to show exactly what changed like git diff, green for new lines and red for removed
+
+[SCREENSHOT 3 - the diff view comparing original vs refactored code]
+
+---
+
+is it work good ?
+
+for me it solve the exact problem i had with the freelance project .. the static analyzer catch the technical stuff 100% of the time, and the AI catch the business logic issues because it have the context
+
+the code is on github, setup is just pip install and configure your OCI credentials:
+https://github.com/abdallahelgabry/plsql_reviewer
+
+let me know in the comments if you have suggestions for more rules in the static analyzer
+
+---
+
+Abdullah Elgabry
+Oracle ACE | AI Developer at Wind Information Systems
